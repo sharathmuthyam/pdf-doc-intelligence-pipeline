@@ -51,7 +51,6 @@ def extract_fields_from_image(image_bytes: bytes, page_number: int) -> PageExtra
     response = client.messages.create(
         model=MODEL,
         max_tokens=512,
-        temperature=0,
         messages=[
             {
                 "role": "user",
@@ -71,9 +70,30 @@ def extract_fields_from_image(image_bytes: bytes, page_number: int) -> PageExtra
     )
 
     text = "".join(block.text for block in response.content if block.type == "text")
-    try:
-        fields = json.loads(text)
-    except json.JSONDecodeError:
+    fields = _parse_json_response(text)
+    if fields is None:
         return PageExtraction(page_number=page_number, field_values={}, confidence=0.0)
 
     return PageExtraction(page_number=page_number, field_values=fields, confidence=0.85)
+
+
+def _parse_json_response(text: str) -> dict | None:
+    """Parse a model reply as JSON, tolerating a wrapping markdown code fence.
+
+    Vision models routinely wrap "JSON-only" responses in ```json ... ```
+    despite instructions not to. Stripping an optional fence here avoids
+    silently discarding a perfectly good extraction.
+    """
+    stripped = text.strip()
+    if stripped.startswith("```"):
+        stripped = stripped.split("\n", 1)[1] if "\n" in stripped else ""
+        if stripped.endswith("```"):
+            stripped = stripped[: -len("```")]
+        stripped = stripped.strip()
+
+    try:
+        parsed = json.loads(stripped)
+    except json.JSONDecodeError:
+        return None
+
+    return parsed if isinstance(parsed, dict) else None
